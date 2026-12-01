@@ -1,6 +1,25 @@
-# Meja: push test (slice 1)
+# Meja Orbit
 
-A minimal PWA that proves web push works on iPhone from a home screen web app.
+A home-screen web app (PWA). No framework, no build step: static files + Vercel serverless functions in `api/`.
+
+- Slice 1: web push test (below).
+- Slice 2: email-code login and a plain list of loops, saved in Supabase.
+
+## Slice 2: login + database
+
+- `app.js`: login (email -> 6-digit code) and the loops list. Uses Supabase from the browser with the anon key only.
+- `api/config.js`: hands the page `SUPABASE_URL` + `SUPABASE_ANON_KEY`. Refuses to serve a service-role/secret key.
+- `supabase/migrations/…_loops_and_events.sql`: the tables and Row Level Security policies. Run it in Supabase → SQL Editor.
+- `scripts/dev.js`: local dev server. `npm run dev`, then open http://localhost:3000. Reads `.env.local`.
+
+Env vars (Vercel → Project → Settings → Environment Variables, and `.env.local` locally):
+
+| Name | Value |
+| --- | --- |
+| `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
+| `SUPABASE_ANON_KEY` | the `anon` / publishable key from the same page. Never the `service_role` / secret key. |
+
+## Slice 1: push test
 
 - `index.html`: one button, "Turn on notifications"
 - `sw.js`: shows a notification on `push`

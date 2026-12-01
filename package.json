@@ -7,5 +7,8 @@
   },
   "dependencies": {
     "web-push": "^3.6.7"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.js"
   }
 }
