@@ -224,40 +224,47 @@ input {
 .move { position: relative; flex: none; display: inline-flex; align-items: center; min-height: 44px; padding-left: 8px; color: var(--accent); font-size: 15px; }
 .move select { position: absolute; inset: 0; opacity: 0; width: 100%; font-size: 16px; }
 
-/* Loops */
-.loop-row { min-height: 50px; text-align: left; }
-.loop-row:active { background: var(--fill); }
+/* Loops: grouped list with drag between groups */
+.drop { border-radius: 12px; transition: background var(--fast) var(--ease); margin: 0 -8px; padding: 0 8px; }
+.drop.over { background: #EAF2FF; }
+.loop-row {
+  min-height: 50px;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: background var(--fast) var(--ease), opacity var(--fast) var(--ease);
+}
+.loop-row.pressing { background: var(--fill); }
+.loop-row.dragging { opacity: 0.3; }
 .loop-name { flex: 1; overflow-wrap: anywhere; padding: 12px 0; }
 .count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.chevron { flex: none; width: 16px; height: 16px; color: #C7C7CC; transition: transform var(--fast) var(--ease); }
-.loop-row[aria-expanded="true"] .chevron { transform: rotate(90deg); }
-.loop.open { border-bottom: 0.5px solid var(--sep); }
-.loop.open .loop-row { border-bottom: 0; }
-.list > li.loop:last-child { border-bottom: 0; }
-.loop-body { padding: 4px 0 8px 22px; }
-
-.seg {
-  display: flex;
-  padding: 2px;
-  margin: 4px 0;
-  border-radius: 9px;
-  background: #EEEEF0;
+.grip {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-right: -12px;
+  display: grid;
+  place-items: center;
+  color: #C7C7CC;
+  touch-action: none;
+  cursor: grab;
 }
-.seg button {
-  flex: 1;
-  min-height: 36px;
-  border-radius: 7px;
-  font-size: 14px;
-  font-weight: 500;
-  text-align: center;
+.grip svg { width: 20px; height: 20px; }
+.drop-hint { min-height: 50px; }
+.ghost {
+  position: fixed;
+  z-index: 20;
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+  background: #fff;
+  border-radius: 12px;
+  border-bottom: 0 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.1);
+  transform: scale(1.03);
+  pointer-events: none;
 }
-.seg button[aria-pressed="true"] { background: #fff; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
-
-.inline-add { display: flex; align-items: center; gap: 12px; min-height: 48px; }
-.inline-plus { flex: none; width: 22px; height: 22px; color: var(--accent); }
-.inline-add input { flex: 1; min-width: 0; height: 44px; border: 0; padding: 0; background: transparent; }
-.inline-add input:focus { outline: none; }
-.inline-add input::placeholder { color: var(--muted); }
 
 /* ---------------------------------------------------------------------------
    Add bar: above the tab bar; rides on the keyboard when it's open.

@@ -171,91 +171,178 @@ export function captureView({ store, rerender }) {
 }
 
 // ---------------------------------------------------------------------------
-// Loops: grouped list (Now, Soon, Resting). Tap a loop to open it in place.
+// Loops: a grouped list (Now, Soon, Resting). Drag a loop to another group to
+// change its distance: straight away from the grip, or long-press the row.
 // ---------------------------------------------------------------------------
-export function loopsView({ store, rerender, footer }) {
-  const { el } = frame({
+const GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const LONG_PRESS_MS = 350;
+const MOVE_TOLERANCE = 8;
+
+export function loopsView({ store, footer }) {
+  const { el, scroller } = frame({
     name: 'loops',
     title: 'Loops',
     body: `<div class="loops-content"></div><div class="loops-footer"></div>`,
   });
   const content = el.querySelector('.loops-content');
   el.querySelector('.loops-footer').append(footer);
-  const toggle = makeToggle(store, rerender);
-  let openId = null;
 
-  function loopRow(l) {
-    const open = l.id === openId;
-    const head = `
-      <button class="row loop-row" data-open="${l.id}" aria-expanded="${open}">
-        ${dot(l)}
-        <span class="loop-name">${esc(l.name)}</span>
-        <span class="count">${store.openCount(l.id) || ''}</span>
-        ${CHEVRON}
-      </button>`;
-    if (!open) return `<li class="loop${open ? ' open' : ''}">${head}</li>`;
-    const seg = DISTANCES.map(
-      (d) => `<button data-distance="${d}" aria-pressed="${l.distance === d}">${cap(d)}</button>`
-    ).join('');
-    return `
-      <li class="loop open" data-panel="${l.id}">
-        ${head}
-        <div class="loop-body">
-          <div class="seg" role="group" aria-label="Distance">${seg}</div>
-          <ul class="sublist">${taskRows(store.tasks(l.id))}</ul>
-          <form class="inline-add" data-add="${l.id}" autocomplete="off">
-            <span class="inline-plus">${PLUS}</span>
-            <input type="text" enterkeyhint="done" placeholder="New task" aria-label="New task in ${esc(l.name)}" maxlength="500">
-          </form>
-        </div>
-      </li>`;
-  }
+  let drag = null; // active drag
+  let pending = null; // long-press waiting to start
+  let renderWhenDone = false;
 
   function render() {
-    // Keep focus and typed text in an open add field across re-renders.
-    const active = document.activeElement;
-    const focusedAdd = active && el.contains(active) && active.closest('[data-add]')?.dataset.add;
-    const draft = focusedAdd ? active.value : '';
-
+    // Don't swap rows out from under a press or a drag; render after.
+    if (drag || pending) {
+      renderWhenDone = true;
+      return;
+    }
     const sections = DISTANCES.map((d) => {
       const loops = store.loops(d);
-      if (!loops.length) return '';
-      return `<h2 class="section">${cap(d)}</h2><ul class="list">${loops.map(loopRow).join('')}</ul>`;
+      const rows = loops
+        .map(
+          (l) => `
+          <li class="row loop-row" data-loop="${l.id}">
+            ${dot(l)}
+            <span class="loop-name">${esc(l.name)}</span>
+            <span class="count">${store.openCount(l.id) || ''}</span>
+            <span class="grip" aria-hidden="true">${GRIP}</span>
+          </li>`
+        )
+        .join('');
+      return `
+        <section class="drop" data-drop="${d}">
+          <h2 class="section">${cap(d)}</h2>
+          <ul class="list">${rows || '<li class="row muted drop-hint">No loops</li>'}</ul>
+        </section>`;
     }).join('');
-    content.innerHTML = `<h1 class="bigtitle">Loops</h1>${sections || '<p class="empty">No loops yet.</p>'}`;
+    content.innerHTML = `<h1 class="bigtitle">Loops</h1>${sections}`;
+  }
 
-    if (focusedAdd) {
-      const input = content.querySelector(`[data-add="${focusedAdd}"] input`);
-      if (input) {
-        input.value = draft;
-        input.focus({ preventScroll: true });
+  // ---- drag and drop ----
+  function targetAt(y) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const sec of content.querySelectorAll('[data-drop]')) {
+      const r = sec.getBoundingClientRect();
+      const dist = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = sec;
       }
+    }
+    return best;
+  }
+
+  function startDrag(row, x, y) {
+    pending = null;
+    if (!row.isConnected) row = content.querySelector(`[data-loop="${row.dataset.loop}"]`);
+    if (!row) return flushRender();
+    row.classList.remove('pressing');
+    const r = row.getBoundingClientRect();
+    const ghost = row.cloneNode(true);
+    ghost.classList.add('ghost');
+    ghost.style.width = r.width + 24 + 'px'; // the ghost has 12px padding each side
+    ghost.style.left = r.left - 12 + 'px';
+    ghost.style.top = r.top + 'px';
+    document.body.append(ghost);
+    row.classList.add('dragging');
+    drag = { row, ghost, id: row.dataset.loop, from: row.closest('[data-drop]').dataset.drop, dy: y - r.top, y, target: null, raf: 0 };
+    moveDrag(x, y);
+    autoScroll();
+  }
+
+  function moveDrag(x, y) {
+    drag.y = y;
+    drag.ghost.style.top = y - drag.dy + 'px';
+    const target = targetAt(y);
+    if (target !== drag.target) {
+      drag.target?.classList.remove('over');
+      drag.target = target;
+      target?.classList.add('over');
     }
   }
 
-  content.addEventListener('submit', (e) => {
-    const form = e.target.closest('[data-add]');
-    if (!form) return;
-    e.preventDefault();
-    const input = form.querySelector('input');
-    const title = input.value.trim();
-    if (!title) return;
-    input.value = '';
-    store.addTask(form.dataset.add, title);
-  });
+  // Scroll the list when dragging near the top or bottom edge.
+  function autoScroll() {
+    if (!drag) return;
+    const r = scroller.getBoundingClientRect();
+    const top = r.top + 100;
+    const bottom = r.bottom - 120;
+    if (drag.y < top) scroller.scrollTop -= Math.ceil((top - drag.y) / 8);
+    else if (drag.y > bottom) scroller.scrollTop += Math.ceil((drag.y - bottom) / 8);
+    moveDrag(0, drag.y);
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
 
-  content.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-toggle],[data-distance],[data-open]');
-    if (!t) return;
-    if (t.dataset.toggle) return toggle(t.dataset.toggle);
-    if (t.dataset.distance) {
-      const id = t.closest('[data-panel]').dataset.panel;
-      store.setDistance(id, t.dataset.distance);
-      requestAnimationFrame(() => content.querySelector(`[data-panel="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  function endDrag(cancelled) {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    cancelAnimationFrame(d.raf);
+    d.ghost.remove();
+    d.row.classList.remove('dragging');
+    d.target?.classList.remove('over');
+    const to = d.target?.dataset.drop;
+    if (!cancelled && to && to !== d.from) {
+      renderWhenDone = false;
+      store.setDistance(d.id, to);
+    } else flushRender();
+  }
+
+  function flushRender() {
+    if (renderWhenDone && !drag && !pending) {
+      renderWhenDone = false;
+      render();
+    }
+  }
+
+  content.addEventListener('pointerdown', (e) => {
+    const row = e.target.closest('[data-loop]');
+    if (!row || e.button > 0) return;
+    if (e.target.closest('.grip')) {
+      e.preventDefault();
+      startDrag(row, e.clientX, e.clientY);
       return;
     }
-    openId = openId === t.dataset.open ? null : t.dataset.open;
-    render();
+    const timer = setTimeout(() => pending && startDrag(row, pending.x, pending.y), LONG_PRESS_MS);
+    pending = { row, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, timer };
+    row.classList.add('pressing');
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (drag) return moveDrag(e.clientX, e.clientY);
+    if (pending) {
+      pending.x = e.clientX;
+      pending.y = e.clientY;
+      if (Math.abs(e.clientX - pending.x0) > MOVE_TOLERANCE || Math.abs(e.clientY - pending.y0) > MOVE_TOLERANCE) cancelPending();
+    }
+  });
+
+  function cancelPending() {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.row.classList.remove('pressing');
+    pending = null;
+    flushRender();
+  }
+
+  window.addEventListener('pointerup', () => {
+    cancelPending();
+    endDrag(false);
+  });
+  window.addEventListener('pointercancel', () => {
+    cancelPending();
+    endDrag(true);
+  });
+
+  // While dragging, stop the page from scrolling under the finger.
+  content.addEventListener('touchmove', (e) => {
+    if (drag) e.preventDefault();
+  }, { passive: false });
+  // No context menu / callout on long press.
+  content.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('[data-loop]')) e.preventDefault();
   });
 
   return { el, name: 'loops', render };
