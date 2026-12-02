@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
-import { App as KonstaApp, Page, Navbar, List, ListInput, Block, Button, Tabbar, TabbarLink, Fab } from 'konsta/react';
+import { App as KonstaApp, Page, Navbar, List, ListInput, Block, Button, Tabbar, TabbarLink, Fab, Glass } from 'konsta/react';
 import './styles.css';
 import { createStore } from './store.js';
 import { createDevClient } from './dev-db.js';
@@ -156,13 +156,37 @@ function Main({ supabase, session }) {
           ) : null
         }
       />
-      <div className="bottom-bar">
-        <Tabbar labels icons className="bottom-tabbar">
-          <TabbarLink active={tab === 'today'} onClick={() => select('today')} icon={Icon.today} label="Today" aria-current={tab === 'today' ? 'page' : undefined} />
-          <TabbarLink active={tab === 'loops'} onClick={() => select('loops')} icon={Icon.loops} label="Loops" aria-current={tab === 'loops' ? 'page' : undefined} />
-        </Tabbar>
-        <Fab className="capture-fab" icon={Icon.plus} aria-label="Capture" onClick={sheets.capture} />
-      </div>
+      {THEME === 'ios' ? (
+        // iOS 26: tabs in a floating glass pill, capture as its own circle beside it.
+        <nav className="bottom-bar ios-bar" aria-label="Main">
+          <Glass className="ios-tab-pill">
+            {[['today', 'Today', Icon.today], ['loops', 'Loops', Icon.loops]].map(([name, label, icon]) => (
+              <button
+                key={name}
+                type="button"
+                className={'ios-tab' + (tab === name ? ' active' : '')}
+                aria-current={tab === name ? 'page' : undefined}
+                onClick={() => select(name)}
+              >
+                <span className="ios-tab-icon">{icon}</span>
+                <span className="ios-tab-label">{label}</span>
+              </button>
+            ))}
+          </Glass>
+          <Glass component="button" type="button" className="ios-capture" aria-label="Capture" onClick={sheets.capture}>
+            {Icon.plus}
+          </Glass>
+        </nav>
+      ) : (
+        // Android: Material navigation bar, capture as a FAB above it.
+        <div className="bottom-bar">
+          <Tabbar labels icons className="bottom-tabbar">
+            <TabbarLink active={tab === 'today'} onClick={() => select('today')} icon={Icon.today} label="Today" aria-current={tab === 'today' ? 'page' : undefined} />
+            <TabbarLink active={tab === 'loops'} onClick={() => select('loops')} icon={Icon.loops} label="Loops" aria-current={tab === 'loops' ? 'page' : undefined} />
+          </Tabbar>
+          <Fab className="capture-fab" icon={Icon.plus} aria-label="Capture" onClick={sheets.capture} />
+        </div>
+      )}
     </>
   );
 }
