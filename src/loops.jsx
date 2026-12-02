@@ -99,9 +99,23 @@ function deleteAction(store, toast, task) {
 // ---------------------------------------------------------------------------
 // Loops list
 // ---------------------------------------------------------------------------
+// Swipe a loop to move it one step closer or further out.
+function moveActions(store, toast, loop) {
+  const i = DISTANCES.indexOf(loop.distance);
+  const move = (to) => () => {
+    store.setDistance(loop.id, to);
+    toast(`Moved to ${DISTANCE_NAME[to].toLowerCase()}`, () => store.setDistance(loop.id, loop.distance));
+  };
+  const actions = [];
+  if (i > 0) actions.push({ label: 'Closer', onClick: move(DISTANCES[i - 1]) });
+  if (i < DISTANCES.length - 1) actions.push({ label: 'Further', onClick: move(DISTANCES[i + 1]) });
+  return actions;
+}
+
 export function LoopsPage() {
   const store = useStore();
   const stack = useStack();
+  const toast = useToast();
   const inboxCount = store.inbox().length;
   const any = store.loops().length > 0;
 
@@ -132,7 +146,9 @@ export function LoopsPage() {
           return [
             <ListItem key={d} groupTitle title={DISTANCE_NAME[d]} />,
             ...loops.map((l) => (
-              <ListItem key={l.id} link title={l.name} after={store.openCount(l.id) || ''} onClick={() => stack.push({ kind: 'loop', id: l.id })} />
+              <SwipeRow key={l.id} actions={moveActions(store, toast, l)} menuTitle={l.name}>
+                <ListItem component="div" link title={l.name} after={store.openCount(l.id) || ''} onClick={() => stack.push({ kind: 'loop', id: l.id })} />
+              </SwipeRow>
             )),
           ];
         })}
