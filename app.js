@@ -4,6 +4,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { createStore } from './store.js';
 import { captureView, loopsView, todayView, tabBar } from './screens.js';
+import { aiKeysSection } from './ai-keys.js';
 
 const $ = (id) => document.getElementById(id);
 const PENDING_EMAIL_KEY = 'meja.pendingEmail';
@@ -144,6 +145,7 @@ function startApp(session) {
 
   const footer = $('loops-footer');
   footer.hidden = false;
+  aiKeysSection(supabase, $('ai-keys'));
   $('who').textContent = session.user.email || '';
   $('log-out').addEventListener('click', async () => {
     store.clearCache();

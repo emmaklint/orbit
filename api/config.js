@@ -24,7 +24,7 @@ export default function handler(req, res) {
   return res.status(200).json({ supabaseUrl: url, supabaseAnonKey: key });
 }
 
-function looksSecret(key) {
+export function looksSecret(key) {
   if (key.startsWith('sb_secret_')) return true;
   const parts = key.split('.');
   if (parts.length !== 3) return false;

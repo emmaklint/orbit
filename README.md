@@ -19,6 +19,27 @@ Env vars (Vercel → Project → Settings → Environment Variables, and `.env.l
 | `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
 | `SUPABASE_ANON_KEY` | the `anon` / publishable key from the same page. Never the `service_role` / secret key. |
 
+## MCP: let AI apps use Orbit
+
+`api/mcp.js` is an MCP server (Streamable HTTP, stateless) at `/api/mcp`. Claude, ChatGPT and other AI apps can use it to work with your Orbit.
+
+Tools: `list_loops`, `list_sparks`, `add_spark`, `add_task`, `add_loop`, `complete_task`, `move_task`, `set_loop_distance`. Nothing can be deleted through it. Day planning isn't in yet.
+
+How it stays private:
+- You create an **AI key** in the app (Loops → scroll down → AI assistants). It's shown once. Only its SHA-256 hash is stored (`mcp_tokens`).
+- The AI app sends the key as `Authorization: Bearer orbit_…`. The server uses only the public anon key and passes the AI key to the `mcp_*` database functions. Each function resolves the key to one user and only touches that user's rows.
+- Removing a key in the app cuts that AI app off immediately.
+
+Setup: run `supabase/migrations/20261202000000_mcp_keys_and_tools.sql` in Supabase → SQL Editor, then deploy. No new env vars.
+
+Connect Claude Code (the app shows this command with your URL and key filled in):
+
+```bash
+claude mcp add --transport http orbit https://YOUR-DOMAIN/api/mcp --header "Authorization: Bearer orbit_…"
+```
+
+Other apps that let you set a URL and a header (Claude Desktop via config, Cursor, etc.) work the same way. Claude.ai and ChatGPT connectors need OAuth sign-in instead of a pasted key; that's the next slice.
+
 ## Slice 1: push test
 
 - `index.html`: one button, "Turn on notifications"

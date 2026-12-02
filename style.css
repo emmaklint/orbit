@@ -368,6 +368,22 @@ input {
 #status.error { color: var(--danger); }
 .who { font-size: 15px; color: var(--muted); margin-top: 24px !important; }
 
+/* AI assistants (keys for /api/mcp) */
+.ai-keys { margin-top: 32px; }
+.ai-hint { font-size: 15px; color: var(--muted); }
+.ai-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.ai-key { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--sep); }
+.ai-key-name { font-size: 17px; }
+.ai-key-meta { font-size: 13px; color: var(--muted); }
+.link.danger { color: var(--danger); }
+.ai-fresh { background: var(--fill); border-radius: 12px; padding: 12px 16px; margin: 8px 0 16px; }
+.ai-fresh-title { font-weight: 600; }
+.ai-fresh label { display: block; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.ai-copy { display: flex; align-items: center; gap: 8px; }
+.ai-copy input { flex: 1; min-width: 0; font-size: 16px; padding: 8px 10px; border: 1px solid var(--sep); border-radius: 8px; background: var(--bg); font-family: ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text; }
+.ai-msg { font-size: 14px; color: var(--muted); margin-top: 8px !important; min-height: 1.4em; }
+.ai-msg.error { color: var(--danger); }
+
 /* ---------------------------------------------------------------------------
    Toast
    --------------------------------------------------------------------------- */
