@@ -1,19 +1,20 @@
 # Meja Orbit
 
-A home-screen web app (PWA). No framework, no build step: static files + Vercel serverless functions in `api/`.
+A home-screen web app (PWA). React + Konsta UI (iOS look on iPhone, Material on Android) + Tailwind, built with Vite. Vercel serverless functions in `api/`.
 
 - Slice 1: web push test (below).
 - Slice 2: email-code login and a plain list of loops, saved in Supabase.
-- Slice 3 (Dec 2 handoff): Today and Loops tabs, round capture button, pick-from-loops sheet, fixed points, undo toasts. Wireframe look. Run `supabase/migrations/20261202120000_planned_date_and_anchors.sql` in Supabase → SQL Editor first.
+- Basics round (Dec 2 handoff): Loops tab with loop pages, inbox, capture, Today with pick-from-loops, swipe actions, undo toasts, task details. No styling of our own yet. Run `supabase/migrations/20261202120000_planned_date_and_anchors.sql` in Supabase → SQL Editor first.
 
-Files: `screens.js` (Today, Loops, bottom bar, sheets), `ui.js` (sheets: focus trap, Back/Escape/drag-down to close; undo toast), `store.js` (all data access).
+Files in `src/`: `main.jsx` (startup, login, tabs), `loops.jsx` (Loops, loop page, inbox, task rows), `today.jsx`, `sheets.jsx` (capture, pick, details, move to loop), `settings.jsx`, `ui.jsx` (toasts, sheets as dialogs, swipe rows, edit in place), `stack.jsx` (page stack, edge swipe back), `nav.js` (Back button handling), `store.js` (all data access), `dev-db.js` (local test data). Static files (`sw.js`, `manifest.json`, `icons/`) live in `public/`.
 
 ## Slice 2: login + database
 
 - `app.js`: login (email -> 6-digit code) and the loops list. Uses Supabase from the browser with the anon key only.
 - `api/config.js`: hands the page `SUPABASE_URL` + `SUPABASE_ANON_KEY`. Refuses to serve a service-role/secret key.
 - `supabase/migrations/…_loops_and_events.sql`: the tables and Row Level Security policies. Run it in Supabase → SQL Editor.
-- `scripts/dev.js`: local dev server. `npm run dev`, then open http://localhost:3000. Reads `.env.local`.
+- `scripts/dev.js`: local dev server (Vite with hot reload, plus `api/`). `npm install`, `npm run dev`, then open http://localhost:3000. Reads `.env.local`. Add `?theme=ios` or `?theme=material` to check either look.
+- Local test mode: on localhost the app skips login and uses fake data kept in the browser (`dev-db.js`). Settings → Reset test data starts over. Open http://localhost:3000/?login to use your real account. Never active on a deployed site.
 
 Env vars (Vercel → Project → Settings → Environment Variables, and `.env.local` locally):
 

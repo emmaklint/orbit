@@ -49,6 +49,7 @@ export function createStore(supabase, userId) {
   let state = { loops: [], tasks: [], anchors: [], ...(readCache() || {}) };
   const listeners = new Set();
   let onError = () => {};
+  let version = 0; // bumps on every change, for React's useSyncExternalStore
 
   function readCache() {
     try {
@@ -62,6 +63,7 @@ export function createStore(supabase, userId) {
     try {
       localStorage.setItem(cacheKey, JSON.stringify(state));
     } catch {}
+    version++;
     for (const fn of listeners) fn();
   }
 
@@ -125,6 +127,7 @@ export function createStore(supabase, userId) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    version: () => version,
     setErrorHandler(fn) {
       onError = fn;
     },
@@ -180,6 +183,60 @@ export function createStore(supabase, userId) {
     },
 
     // ---- writes ----
+    // New loop. Gets the colour used least so far (colours aren't shown yet).
+    addLoop(name, distance = 'now') {
+      const used = (c) => state.loops.filter((l) => l.color === c).length;
+      const color = Object.keys(COLORS).sort((a, b) => used(a) - used(b))[0];
+      const loop = { id: crypto.randomUUID(), name, distance, color, created_at: nowIso() };
+      mutate(
+        () => state.loops.push(loop),
+        () => (state.loops = state.loops.filter((l) => l.id !== loop.id)),
+        () => supabase.from('loops').insert(loop)
+      );
+      log('loop_added');
+      return loop.id;
+    },
+
+    renameLoop(id, name) {
+      const loop = state.loops.find((l) => l.id === id);
+      if (!loop || loop.name === name) return;
+      const before = loop.name;
+      return mutate(
+        () => (loop.name = name),
+        () => (loop.name = before),
+        () => supabase.from('loops').update({ name }).eq('id', id)
+      );
+    },
+
+    addTask(loopId, title) {
+      const task = { id: crypto.randomUUID(), loop_id: loopId, title, done_at: null, planned_for: null, deadline: null, created_at: nowIso() };
+      mutate(
+        () => state.tasks.push(task),
+        () => (state.tasks = state.tasks.filter((t) => t.id !== task.id)),
+        () => supabase.from('tasks').insert(task)
+      );
+      log('task_added');
+      return task.id;
+    },
+
+    renameTask(id, title) {
+      return patchTask(id, { title });
+    },
+
+    setDeadline(id, deadline) {
+      return patchTask(id, { deadline });
+    },
+
+    // Put a deleted task back exactly as it was (undo).
+    restoreTask(task) {
+      if (state.tasks.some((t) => t.id === task.id)) return;
+      return mutate(
+        () => state.tasks.push(task),
+        () => (state.tasks = state.tasks.filter((t) => t.id !== task.id)),
+        () => supabase.from('tasks').insert(task)
+      );
+    },
+
     // Capture: always into the inbox (no loop, no day). Returns the new id.
     capture(title) {
       const task = { id: crypto.randomUUID(), loop_id: null, title, done_at: null, planned_for: null, deadline: null, created_at: nowIso() };
@@ -192,15 +249,18 @@ export function createStore(supabase, userId) {
       return task.id;
     },
 
-    // Remove a task completely. Used to undo a capture.
+    // Remove a task completely. Returns a copy, so it can be restored.
     removeTask(id) {
       const task = state.tasks.find((t) => t.id === id);
       if (!task) return;
-      return mutate(
+      const copy = { ...task };
+      mutate(
         () => (state.tasks = state.tasks.filter((t) => t.id !== id)),
         () => state.tasks.push(task),
         () => supabase.from('tasks').delete().eq('id', id)
       );
+      log('task_deleted');
+      return copy;
     },
 
     moveToLoop(id, loopId) {
