@@ -7,7 +7,7 @@ export function aiKeysSection(supabase, el) {
   let fresh = null; // the key just created, shown until the user leaves the screen
 
   el.innerHTML = `
-    <p class="footer-label">AI assistants</p>
+    <h3>AI assistants</h3>
     <p class="ai-hint">Let Claude, ChatGPT or another AI app add sparks, tasks and loops for you. Each app gets its own key, and you can remove it any time.</p>
     <div class="ai-fresh" hidden></div>
     <ul class="ai-list"></ul>
@@ -45,7 +45,7 @@ export function aiKeysSection(supabase, el) {
     text.append(name, meta);
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'link danger';
+    remove.className = 'btn secondary small danger';
     remove.textContent = 'Remove';
     remove.addEventListener('click', async () => {
       if (!confirm(`Remove “${k.name}”? Any AI app using it will stop working.`)) return;
@@ -88,7 +88,7 @@ export function aiKeysSection(supabase, el) {
       <div class="ai-copy"><input readonly></div>
       <label>Claude Code</label>
       <div class="ai-copy"><input readonly></div>
-      <button type="button" class="link ai-done">Done</button>
+      <button type="button" class="btn secondary small ai-done">Done</button>
     `;
     const values = [mcpUrl, fresh, command];
     freshEl.querySelectorAll('.ai-copy').forEach((box, i) => {
@@ -96,7 +96,7 @@ export function aiKeysSection(supabase, el) {
       input.value = values[i];
       const copy = document.createElement('button');
       copy.type = 'button';
-      copy.className = 'link';
+      copy.className = 'btn secondary small';
       copy.textContent = 'Copy';
       copy.addEventListener('click', async () => {
         try {

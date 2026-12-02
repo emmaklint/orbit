@@ -4,6 +4,9 @@ A home-screen web app (PWA). No framework, no build step: static files + Vercel 
 
 - Slice 1: web push test (below).
 - Slice 2: email-code login and a plain list of loops, saved in Supabase.
+- Slice 3 (Dec 2 handoff): Today and Loops tabs, round capture button, pick-from-loops sheet, fixed points, undo toasts. Wireframe look. Run `supabase/migrations/20261202120000_planned_date_and_anchors.sql` in Supabase → SQL Editor first.
+
+Files: `screens.js` (Today, Loops, bottom bar, sheets), `ui.js` (sheets: focus trap, Back/Escape/drag-down to close; undo toast), `store.js` (all data access).
 
 ## Slice 2: login + database
 

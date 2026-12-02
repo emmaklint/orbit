@@ -1,225 +1,482 @@
-// Orbit views: Capture, Loops, Today. Switched with a bottom tab bar.
-// Plain iOS list patterns. Views read from and write to the store only,
-// and re-render on store changes.
+// Orbit screens: Today and Loops, the bottom bar, and the sheets they open.
+// Wireframe look for now: white, black lines, black text.
+// Views read from and write to the store only, and re-render on store changes.
 
-import { COLORS, DISTANCES } from './store.js';
+import { DISTANCES, today, addDays, parseDay } from './store.js';
+import { openSheet, toast } from './ui.js';
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const dot = (loop) => `<span class="dot" style="background:${COLORS[loop.color] || COLORS.coral}"></span>`;
+// What people see for each distance.
+const DISTANCE_NAME = { now: 'Close', soon: 'Soon', resting: 'Resting' };
 
-const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
-const CHEVRON = '<svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const svg = (path, extra = '') =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" ${extra}>${path}</svg>`;
+const ICON = {
+  prev: svg('<path d="M15 5l-7 7 7 7"/>', 'stroke-width="2.2"'),
+  next: svg('<path d="M9 5l7 7-7 7"/>', 'stroke-width="2.2"'),
+  later: svg('<path d="M5 12h13M13 6l6 6-6 6"/>', 'stroke-width="2"'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>', 'stroke-width="2.4"'),
+  tick: svg('<path d="M5 12l5 5 9-10"/>', 'stroke-width="2.6"'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>', 'stroke-width="2.4"'),
+  send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 'stroke-width="2.6"'),
+  down: svg('<path d="M6 9l6 6 6-6"/>', 'stroke-width="2.2"'),
+  grip: svg('<path d="M5 8h14M5 12h14M5 16h14"/>', 'stroke-width="2"'),
+  settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 'stroke-width="1.8"'),
+  today: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="currentColor"/></svg>',
+  loops: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="6" stroke-width="1.6"/><circle cx="12" cy="12" r="10" stroke-width="1.6" stroke-dasharray="2.5 2.5"/></svg>',
+};
 
 // ---------------------------------------------------------------------------
-// Completed tasks fade at once but only move (or leave Capture) after a
-// moment, so nothing jumps away from your finger. Tap again to undo.
+// Day names
 // ---------------------------------------------------------------------------
-const settling = new Map(); // task id -> done state it had before the tap
-const settleTimers = new Map();
-const SETTLE_MS = 1000;
-
-function effectiveDone(t) {
-  return settling.has(t.id) ? settling.get(t.id) : !!t.done_at;
+function dayTitle(day) {
+  const t = today();
+  if (day === t) return 'Today';
+  if (day === addDays(t, 1)) return 'Tomorrow';
+  if (day === addDays(t, -1)) return 'Yesterday';
+  return parseDay(day).toLocaleDateString('en-GB', { weekday: 'long' });
 }
 
-function orderForDisplay(tasks) {
-  return [...tasks.filter((t) => !effectiveDone(t)), ...tasks.filter((t) => effectiveDone(t))];
+// For "Moved to tomorrow" and "Pick for Friday".
+function dayName(day) {
+  const t = today();
+  if (day === t) return 'today';
+  if (day === addDays(t, 1)) return 'tomorrow';
+  const d = parseDay(day);
+  const far = Math.abs(d - parseDay(t)) > 6 * 864e5;
+  return d.toLocaleDateString('en-GB', far ? { weekday: 'long', day: 'numeric', month: 'short' } : { weekday: 'long' });
 }
 
-function taskRow(t, extra = '') {
-  return `
-    <li class="row task${t.done_at ? ' done' : ''}" data-task="${t.id}">
-      <button class="check" data-toggle="${t.id}" role="checkbox" aria-checked="${!!t.done_at}" aria-label="${esc(t.title)}">
-        <span class="box">${TICK}</span>
-      </button>
-      <span class="task-title">${esc(t.title)}</span>
-      ${extra}
-    </li>`;
+const dateLine = (day) => parseDay(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+const time = (at) => at.slice(0, 5);
+
+// After a re-render, put focus back on the control that had it.
+function keepFocus(container, render) {
+  const key = document.activeElement?.closest?.('[data-key]')?.dataset.key;
+  render();
+  if (key && container.contains(document.activeElement) === false) {
+    container.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  }
 }
 
-function taskRows(tasks) {
-  return orderForDisplay(tasks).map((t) => taskRow(t)).join('');
-}
+// ---------------------------------------------------------------------------
+// Today
+// ---------------------------------------------------------------------------
+export function todayView({ store }) {
+  const el = document.createElement('section');
+  el.className = 'view';
+  el.dataset.view = 'today';
+  el.setAttribute('aria-label', 'Today');
+  el.innerHTML = '<div class="scroller"><div class="today-content"></div></div>';
+  const scroller = el.querySelector('.scroller');
+  const content = el.querySelector('.today-content');
 
-function makeToggle(store, rerender) {
-  return (id) => {
-    const task = store.task(id);
-    if (!task) return;
-    if (!settling.has(id)) settling.set(id, !!task.done_at);
-    clearTimeout(settleTimers.get(id));
-    settleTimers.set(
-      id,
-      setTimeout(() => {
-        settling.delete(id);
-        settleTimers.delete(id);
-        rerender();
-      }, SETTLE_MS)
-    );
-    store.toggleTask(id);
+  let day = today();
+  let lastToday = today();
+
+  function render() {
+    keepFocus(content, () => {
+      const tasks = store.plannedFor(day);
+      const anchors = store.anchors(day);
+      const next = dayName(addDays(day, 1));
+      content.innerHTML = `
+        <div class="day-nav">
+          <button type="button" class="icon-btn" data-act="prev" data-key="prev" aria-label="Previous day">${ICON.prev}</button>
+          <p class="day-date">${esc(dateLine(day))}</p>
+          <button type="button" class="icon-btn" data-act="next" data-key="next" aria-label="Next day">${ICON.next}</button>
+        </div>
+        <h1 class="day-title">${esc(dayTitle(day))}</h1>
+
+        <h2 class="visually-hidden">Anytime</h2>
+        ${
+          tasks.length
+            ? `<ul class="plate">${tasks
+                .map(
+                  (t) => `
+              <li class="plate-row${t.done_at ? ' done' : ''}">
+                <button type="button" class="check" role="checkbox" aria-checked="${!!t.done_at}" data-act="toggle" data-id="${t.id}" data-key="toggle-${t.id}">
+                  <span class="box">${ICON.tick}</span>
+                  <span class="check-text">${esc(t.title)}</span>
+                </button>
+                <button type="button" class="icon-btn" data-act="later" data-id="${t.id}" data-key="later-${t.id}" aria-label="Move ${esc(t.title)} to ${esc(next)}">${ICON.later}</button>
+              </li>`
+                )
+                .join('')}</ul>`
+            : `<p class="plate-empty">Nothing picked for ${esc(dayName(day))} yet.</p>`
+        }
+        <button type="button" class="pill" data-act="pick" data-key="pick">${ICON.plus}<span>Pick from loops</span></button>
+
+        <h2 class="visually-hidden">Fixed points</h2>
+        <ul class="anchors">
+          ${anchors
+            .map(
+              (a) => `
+            <li class="anchor">
+              <span class="anchor-time">${esc(time(a.at))}</span>
+              <span class="anchor-title">${esc(a.title)}</span>
+              <button type="button" class="icon-btn small" data-act="unanchor" data-id="${a.id}" data-key="unanchor-${a.id}" aria-label="Remove ${esc(a.title)}">${ICON.close}</button>
+            </li>`
+            )
+            .join('')}
+          <li><button type="button" class="pill outline-dashed" data-act="anchor" data-key="anchor">${ICON.plus}<span>Add a fixed point</span></button></li>
+        </ul>`;
+    });
+  }
+
+  function go(n) {
+    day = n === 0 ? today() : addDays(day, n);
+    render();
+    if (n !== 0) {
+      content.classList.remove('from-left', 'from-right');
+      void content.offsetWidth; // restart the animation
+      content.classList.add(n > 0 ? 'from-right' : 'from-left');
+    }
+  }
+
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const id = b.dataset.id;
+    switch (b.dataset.act) {
+      case 'prev':
+        return go(-1);
+      case 'next':
+        return go(1);
+      case 'toggle': {
+        const done = !store.task(id)?.done_at;
+        store.setDone(id, done);
+        if (done) toast('Done', () => store.setDone(id, false));
+        return;
+      }
+      case 'later': {
+        const from = day;
+        const to = addDays(day, 1);
+        store.plan(id, to);
+        return toast(`Moved to ${dayName(to)}`, () => store.plan(id, from));
+      }
+      case 'pick':
+        return pickSheet(store, day);
+      case 'anchor':
+        return anchorSheet(store, day);
+      case 'unanchor': {
+        const a = store.anchor(id);
+        store.removeAnchor(id);
+        return a && toast('Removed', () => store.restoreAnchor(a));
+      }
+    }
+  });
+
+  // Swipe left or right to change day (the arrows do the same).
+  let swipe = null;
+  scroller.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  scroller.addEventListener('pointerup', (e) => {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dx = e.clientX - swipe.x;
+    const dy = e.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+  });
+  scroller.addEventListener('pointercancel', () => (swipe = null));
+
+  // Back in the app on a new day: if you were looking at today, follow it.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const t = today();
+    if (t !== lastToday && day === lastToday) day = t;
+    lastToday = t;
+    render();
+  });
+
+  return {
+    el,
+    name: 'today',
+    render,
+    // Tapping the Today tab again: back to today, at the top.
+    reset() {
+      if (day !== today()) go(0);
+      scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    },
   };
 }
 
-// ---------------------------------------------------------------------------
-// View frame: small title in the top bar once the large title scrolls under
-// it, a scroll area, and an optional add bar.
-// ---------------------------------------------------------------------------
-function frame({ name, title, addBar = null, body = '' }) {
-  const el = document.createElement('section');
-  el.className = 'view' + (addBar ? ' has-bar' : '');
-  el.dataset.view = name;
-  el.innerHTML = `
-    <header class="navbar"><div class="nav-title">${esc(title)}</div></header>
-    <div class="scroller">${body}</div>
-    ${
-      addBar
-        ? `<form class="addbar" autocomplete="off">
-             <input class="add-input" type="text" enterkeyhint="done" placeholder="${esc(addBar)}" aria-label="${esc(addBar)}" maxlength="500">
-             <button class="add-btn" type="submit" aria-label="Add">${PLUS}</button>
-           </form>`
-        : ''
-    }`;
+// Pick tasks from close loops for a day. Soon loops are one tap away.
+// Resting loops never show here.
+function pickSheet(store, day) {
+  let showSoon = false;
+  let unsubscribe;
+  openSheet({
+    labelledBy: 'pick-title',
+    className: 'tall',
+    onClose: () => unsubscribe?.(),
+    build(body, close) {
+      function render() {
+        keepFocus(body, () => {
+          const loops = [...store.loops('now'), ...(showSoon ? store.loops('soon') : [])];
+          const groups = loops
+            .map((l) => ({ l, tasks: store.openTasks(l.id) }))
+            .filter((g) => g.tasks.length);
+          const hasSoon = store.loops('soon').some((l) => store.openTasks(l.id).length);
+          body.innerHTML = `
+            <div class="sheet-head">
+              <h2 id="pick-title">Pick for ${esc(dayName(day))}</h2>
+              <button type="button" class="icon-btn round" data-act="close" aria-label="Close">${ICON.close}</button>
+            </div>
+            ${
+              groups.length
+                ? groups
+                    .map(
+                      (g) => `
+                <section class="pick-group" aria-labelledby="pg-${g.l.id}">
+                  <h3 id="pg-${g.l.id}">${esc(g.l.name)}</h3>
+                  <ul class="pick-list">${g.tasks
+                    .map((t) => {
+                      const on = t.planned_for === day;
+                      return `<li><button type="button" class="pick-row" aria-pressed="${on}" data-id="${t.id}" data-key="pick-${t.id}">
+                        <span>${esc(t.title)}</span><span class="mark">${on ? ICON.tick : ICON.plus}</span>
+                      </button></li>`;
+                    })
+                    .join('')}</ul>
+                </section>`
+                    )
+                    .join('')
+                : `<p class="plate-empty">No open tasks in your close loops.</p>`
+            }
+            ${
+              hasSoon
+                ? `<button type="button" class="pill" data-act="soon" data-key="soon" aria-expanded="${showSoon}">${showSoon ? 'Hide soon loops' : 'Show soon loops'}</button>`
+                : ''
+            }`;
+        });
+      }
+      body.addEventListener('click', (e) => {
+        if (e.target.closest('[data-act="close"]')) return close();
+        if (e.target.closest('[data-act="soon"]')) {
+          showSoon = !showSoon;
+          return render();
+        }
+        const row = e.target.closest('.pick-row');
+        if (row) {
+          const t = store.task(row.dataset.id);
+          store.plan(t.id, t.planned_for === day ? null : day);
+        }
+      });
+      render();
+      unsubscribe = store.subscribe(render);
+    },
+  });
+}
 
-  const navbar = el.querySelector('.navbar');
-  const scroller = el.querySelector('.scroller');
-  let ticking = false;
-  scroller.addEventListener(
-    'scroll',
-    () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        ticking = false;
-        const big = scroller.querySelector('.bigtitle');
-        const threshold = big ? big.offsetTop + big.offsetHeight - navbar.offsetHeight : 40;
-        navbar.classList.toggle('scrolled', scroller.scrollTop > threshold);
+// Add a fixed point (an anchor) to a day: a time and a name.
+function anchorSheet(store, day) {
+  openSheet({
+    labelledBy: 'anchor-title',
+    build(body, close) {
+      body.innerHTML = `
+        <form class="sheet-form" autocomplete="off">
+          <div class="sheet-head">
+            <h2 id="anchor-title">Fixed point for ${esc(dayName(day))}</h2>
+            <button type="button" class="icon-btn round" data-act="close" aria-label="Close">${ICON.close}</button>
+          </div>
+          <label class="field">What
+            <input name="title" type="text" maxlength="200" required data-autofocus enterkeyhint="next">
+          </label>
+          <label class="field">Time
+            <input name="at" type="time" required>
+          </label>
+          <p class="form-error" role="alert"></p>
+          <button type="submit" class="pill solid">Add</button>
+        </form>`;
+      const form = body.querySelector('form');
+      body.querySelector('[data-act="close"]').addEventListener('click', close);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const title = form.title.value.trim();
+        const at = form.at.value;
+        if (!title || !at) {
+          form.querySelector('.form-error').textContent = !title ? 'Write what it is first.' : 'Pick a time first.';
+          return;
+        }
+        store.addAnchor(day, at, title);
+        close();
       });
     },
-    { passive: true }
-  );
-
-  let input = null;
-  if (addBar) {
-    input = el.querySelector('.add-input');
-    // Keep the keyboard open when tapping +.
-    el.querySelector('.add-btn').addEventListener('pointerdown', (e) => e.preventDefault());
-  }
-  return { el, scroller, input };
-}
-
-function onAddBar(el, handler) {
-  const form = el.querySelector('.addbar');
-  const input = form.querySelector('.add-input');
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const title = input.value.trim();
-    if (!title) return;
-    if (handler(title) !== false) input.value = '';
   });
 }
 
 // ---------------------------------------------------------------------------
-// Capture: write anything down, give it a loop later with "Move".
+// Capture: one field, straight to the inbox. Never to Today.
 // ---------------------------------------------------------------------------
-export function captureView({ store, rerender }) {
-  const { el, scroller } = frame({ name: 'capture', title: 'Capture', addBar: 'New item' });
-  const toggle = makeToggle(store, rerender);
-
-  onAddBar(el, (title) => {
-    store.capture(title);
-    scroller.scrollTop = 0;
+export function captureSheet(store) {
+  openSheet({
+    labelledBy: 'cap-title',
+    className: 'capture',
+    build(body, close) {
+      body.innerHTML = `
+        <form class="capture-form" autocomplete="off">
+          <label id="cap-title" for="cap" class="visually-hidden">Capture</label>
+          <textarea id="cap" rows="3" maxlength="500" placeholder="What's on your mind?" data-autofocus enterkeyhint="send"></textarea>
+          <div class="capture-foot">
+            <p class="form-error" role="alert"></p>
+            <button type="submit" class="send" aria-label="Drop in inbox">${ICON.send}</button>
+          </div>
+        </form>`;
+      const form = body.querySelector('form');
+      const field = form.querySelector('textarea');
+      const error = form.querySelector('.form-error');
+      // Keep the keyboard up when tapping send.
+      form.querySelector('.send').addEventListener('pointerdown', (e) => e.preventDefault());
+      field.addEventListener('input', () => (error.textContent = ''));
+      field.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          form.requestSubmit();
+        }
+      });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = field.value.trim();
+        if (!text) {
+          error.textContent = 'Write something first.';
+          return;
+        }
+        const id = store.capture(text);
+        close();
+        toast('In your inbox', () => store.removeTask(id));
+      });
+    },
   });
+}
 
-  // A native picker: on iPhone this opens the standard iOS menu.
-  function movePicker(t) {
+// ---------------------------------------------------------------------------
+// Settings: notifications, AI keys, log out. Reuses the static footer block.
+// ---------------------------------------------------------------------------
+export function settingsSheet(block, home) {
+  openSheet({
+    labelledBy: 'settings-title',
+    className: 'tall',
+    onClose: () => home.append(block),
+    build(body, close) {
+      body.innerHTML = `
+        <div class="sheet-head">
+          <h2 id="settings-title">Settings</h2>
+          <button type="button" class="icon-btn round" data-act="close" aria-label="Close">${ICON.close}</button>
+        </div>`;
+      body.querySelector('[data-act="close"]').addEventListener('click', close);
+      block.hidden = false;
+      body.append(block);
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Loops: inbox at the top, then close, soon and resting loops. Scrolling down
+// is moving outward. Drag a loop (grip, or long-press) to change its distance.
+// Tapping a loop does nothing yet (open question).
+// ---------------------------------------------------------------------------
+const LONG_PRESS_MS = 350;
+const MOVE_TOLERANCE = 8;
+
+export function loopsView({ store, onSettings }) {
+  const el = document.createElement('section');
+  el.className = 'view';
+  el.dataset.view = 'loops';
+  el.setAttribute('aria-label', 'Loops');
+  el.innerHTML = `
+    <div class="scroller">
+      <div class="loops-head">
+        <h1 class="title">Loops</h1>
+        <button type="button" class="icon-btn" data-act="settings" aria-label="Settings">${ICON.settings}</button>
+      </div>
+      <div class="inbox"></div>
+      <div class="loops-content"></div>
+    </div>`;
+  const scroller = el.querySelector('.scroller');
+  const inboxEl = el.querySelector('.inbox');
+  const content = el.querySelector('.loops-content');
+
+  let inboxOpen = false;
+  let drag = null; // active drag
+  let pending = null; // long-press waiting to start
+  let renderWhenDone = false;
+
+  function moveMenu(t) {
     const groups = DISTANCES.map((d) => {
       const loops = store.loops(d);
       if (!loops.length) return '';
-      return `<optgroup label="${cap(d)}">${loops.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</optgroup>`;
+      return `<optgroup label="${DISTANCE_NAME[d]}">${loops.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</optgroup>`;
     }).join('');
-    if (!groups) return '';
     return `
       <label class="move">
-        <span>Move</span>
-        <select data-move="${t.id}" aria-label="Move to loop">
+        <span aria-hidden="true">Move</span>
+        <select data-move="${t.id}" data-key="move-${t.id}" aria-label="Move ${esc(t.title)} to a loop">
           <option value="" selected disabled>Move to…</option>${groups}
         </select>
       </label>`;
   }
 
-  function render() {
-    const items = store.inbox().filter((t) => !t.done_at || settling.has(t.id));
-    const rows = orderForDisplay(items).map((t) => taskRow(t, movePicker(t))).join('');
-    scroller.innerHTML = `
-      <h1 class="bigtitle">Capture</h1>
-      ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">Nothing here yet.</p>'}`;
+  function renderInbox() {
+    keepFocus(inboxEl, () => {
+      const items = store.inbox();
+      const label = items.length ? `${items.length} in your inbox` : 'Your inbox is empty';
+      inboxEl.innerHTML = `
+        <button type="button" class="inbox-btn" data-act="inbox" data-key="inbox" aria-expanded="${inboxOpen}" aria-controls="inbox-list">
+          <span>${label}</span>${ICON.down}
+        </button>
+        <ul id="inbox-list" class="inbox-list" ${inboxOpen ? '' : 'hidden'}>
+          ${items.map((t) => `<li class="inbox-row"><span class="inbox-text">${esc(t.title)}</span>${moveMenu(t)}</li>`).join('')}
+        </ul>`;
+    });
   }
 
-  el.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-toggle]');
-    if (t) toggle(t.dataset.toggle);
-  });
-  el.addEventListener('change', (e) => {
-    const sel = e.target.closest('[data-move]');
-    if (sel && sel.value) store.moveTask(sel.dataset.move, sel.value);
-  });
-
-  return { el, name: 'capture', render };
-}
-
-// ---------------------------------------------------------------------------
-// Loops: a grouped list (Now, Soon, Resting). Drag a loop to another group to
-// change its distance: straight away from the grip, or long-press the row.
-// ---------------------------------------------------------------------------
-const GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-const LONG_PRESS_MS = 350;
-const MOVE_TOLERANCE = 8;
-
-export function loopsView({ store, footer }) {
-  const { el, scroller } = frame({
-    name: 'loops',
-    title: 'Loops',
-    body: `<div class="loops-content"></div><div class="loops-footer"></div>`,
-  });
-  const content = el.querySelector('.loops-content');
-  el.querySelector('.loops-footer').append(footer);
-
-  let drag = null; // active drag
-  let pending = null; // long-press waiting to start
-  let renderWhenDone = false;
-
   function render() {
+    renderInbox();
     // Don't swap rows out from under a press or a drag; render after.
     if (drag || pending) {
       renderWhenDone = true;
       return;
     }
-    const sections = DISTANCES.map((d) => {
+    content.innerHTML = DISTANCES.map((d) => {
       const loops = store.loops(d);
       const rows = loops
         .map(
           (l) => `
-          <li class="row loop-row" data-loop="${l.id}">
-            ${dot(l)}
+          <li class="loop dist-${d}" data-loop="${l.id}">
             <span class="loop-name">${esc(l.name)}</span>
-            <span class="count">${store.openCount(l.id) || ''}</span>
-            <span class="grip" aria-hidden="true">${GRIP}</span>
+            <span class="grip" aria-hidden="true">${ICON.grip}</span>
           </li>`
         )
         .join('');
       return `
-        <section class="drop" data-drop="${d}">
-          <h2 class="section">${cap(d)}</h2>
-          <ul class="list">${rows || '<li class="row muted drop-hint">No loops</li>'}</ul>
+        <section class="drop" data-drop="${d}" aria-label="${DISTANCE_NAME[d]} loops">
+          <ul class="loop-list">${rows}<li class="drop-hint">No ${DISTANCE_NAME[d].toLowerCase()} loops</li></ul>
         </section>`;
     }).join('');
-    content.innerHTML = `<h1 class="bigtitle">Loops</h1>${sections}`;
   }
 
-  // ---- drag and drop ----
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'settings') onSettings();
+    if (b.dataset.act === 'inbox') {
+      inboxOpen = !inboxOpen;
+      renderInbox();
+    }
+  });
+  el.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-move]');
+    if (!sel || !sel.value) return;
+    const id = sel.dataset.move;
+    const loop = store.loop(sel.value);
+    store.moveToLoop(id, sel.value);
+    toast(`Moved to ${loop.name}`, () => store.moveToLoop(id, null));
+  });
+
+  // ---- drag between distances ----
   function targetAt(y) {
     let best = null;
     let bestDist = Infinity;
@@ -239,11 +496,12 @@ export function loopsView({ store, footer }) {
     if (!row.isConnected) row = content.querySelector(`[data-loop="${row.dataset.loop}"]`);
     if (!row) return flushRender();
     row.classList.remove('pressing');
+    content.classList.add('dragging-active');
     const r = row.getBoundingClientRect();
     const ghost = row.cloneNode(true);
-    ghost.classList.add('ghost');
-    ghost.style.width = r.width + 24 + 'px'; // the ghost has 12px padding each side
-    ghost.style.left = r.left - 12 + 'px';
+    ghost.classList.add('drag-ghost');
+    ghost.style.width = r.width + 'px';
+    ghost.style.left = r.left + 'px';
     ghost.style.top = r.top + 'px';
     document.body.append(ghost);
     row.classList.add('dragging');
@@ -268,7 +526,7 @@ export function loopsView({ store, footer }) {
     if (!drag) return;
     const r = scroller.getBoundingClientRect();
     const top = r.top + 100;
-    const bottom = r.bottom - 120;
+    const bottom = r.bottom - 140;
     if (drag.y < top) scroller.scrollTop -= Math.ceil((top - drag.y) / 8);
     else if (drag.y > bottom) scroller.scrollTop += Math.ceil((drag.y - bottom) / 8);
     moveDrag(0, drag.y);
@@ -283,10 +541,13 @@ export function loopsView({ store, footer }) {
     d.ghost.remove();
     d.row.classList.remove('dragging');
     d.target?.classList.remove('over');
+    content.classList.remove('dragging-active');
     const to = d.target?.dataset.drop;
     if (!cancelled && to && to !== d.from) {
       renderWhenDone = false;
       store.setDistance(d.id, to);
+      const name = store.loop(d.id)?.name || '';
+      toast(`${name}: ${DISTANCE_NAME[to].toLowerCase()}`, () => store.setDistance(d.id, d.from));
     } else flushRender();
   }
 
@@ -340,87 +601,44 @@ export function loopsView({ store, footer }) {
   content.addEventListener('touchmove', (e) => {
     if (drag) e.preventDefault();
   }, { passive: false });
-  // No context menu / callout on long press.
   content.addEventListener('contextmenu', (e) => {
     if (e.target.closest('[data-loop]')) e.preventDefault();
   });
 
-  return { el, name: 'loops', render };
+  return {
+    el,
+    name: 'loops',
+    render,
+    reset() {
+      scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Today: tasks from loops that are now, grouped by loop.
+// Bottom bar: Today and Loops (left is closest), and a round capture button.
 // ---------------------------------------------------------------------------
-export function todayView({ store, rerender }) {
-  const { el, scroller, input } = frame({ name: 'today', title: 'Today', addBar: 'New task' });
-  const toggle = makeToggle(store, rerender);
-
-  onAddBar(el, (title) => {
-    const loop = store.firstNowLoop();
-    if (!loop) return false;
-    store.addTask(loop.id, title);
-  });
-
-  function render() {
-    const nowLoops = store.loops('now');
-    const date = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-    const groups = nowLoops
-      .map(
-        (loop) => `
-        <h2 class="section">${dot(loop)}${esc(loop.name)}</h2>
-        <ul class="list">${taskRows(store.tasks(loop.id)) || '<li class="row muted">No tasks</li>'}</ul>`
-      )
-      .join('');
-    scroller.innerHTML = `
-      <p class="dateline">${esc(date)}</p>
-      <h1 class="bigtitle">Today</h1>
-      ${groups || '<p class="empty">No loops are set to Now.</p>'}`;
-    input.disabled = nowLoops.length === 0;
-  }
-
-  el.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-toggle]');
-    if (t) toggle(t.dataset.toggle);
-  });
-
-  return { el, name: 'today', render };
-}
-
-// ---------------------------------------------------------------------------
-// Tab bar
-// ---------------------------------------------------------------------------
-const ICONS = {
-  capture: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  loops: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5a4.5 4.5 0 1 1-4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-  today: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-};
-
-export function tabBar({ onSelect }) {
-  const el = document.createElement('nav');
-  el.className = 'tabbar';
-  el.setAttribute('aria-label', 'Views');
-  el.innerHTML = ['capture', 'loops', 'today']
-    .map(
-      (name) => `
-      <button class="tab" data-tab="${name}">
-        <span class="tab-icon">${ICONS[name]}<span class="badge" hidden></span></span>
-        <span class="tab-label">${cap(name)}</span>
-      </button>`
-    )
-    .join('');
+export function bottomBar({ onSelect, onCapture }) {
+  const el = document.createElement('div');
+  el.className = 'bottombar';
+  el.innerHTML = `
+    <nav class="tabs" aria-label="Main">
+      <button type="button" class="tab" data-tab="today">${ICON.today}<span>Today</span></button>
+      <button type="button" class="tab" data-tab="loops">${ICON.loops}<span>Loops</span></button>
+    </nav>
+    <button type="button" class="capture-btn" aria-label="Capture">${ICON.plus}</button>`;
   el.addEventListener('click', (e) => {
     const t = e.target.closest('[data-tab]');
     if (t) onSelect(t.dataset.tab);
+    if (e.target.closest('.capture-btn')) onCapture();
   });
   return {
     el,
     select(name) {
-      el.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === name ? 'page' : 'false'));
-    },
-    setBadge(name, n) {
-      const b = el.querySelector(`[data-tab="${name}"] .badge`);
-      b.hidden = !n;
-      b.textContent = n > 99 ? '99+' : String(n);
+      el.querySelectorAll('.tab').forEach((b) => {
+        if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
+      });
     },
   };
 }

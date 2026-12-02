@@ -11,6 +11,9 @@
   <meta name="apple-mobile-web-app-title" content="Orbit">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#FFFFFF">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700;800&display=swap">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -26,26 +29,34 @@
       <label for="code">Code sent to <span id="code-email"></span></label>
       <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required>
       <button class="btn" type="submit">Log in</button>
-      <button class="link" type="button" id="code-back">Use another email</button>
+      <button class="btn secondary" type="button" id="code-back">Use another email</button>
     </form>
     <p id="login-msg" class="login-msg" role="status" aria-live="polite"></p>
   </main>
 
-  <!-- The app: three views (Capture, Loops, Today) and a tab bar -->
+  <!-- The app: Today and Loops, a bottom bar, and sheets on top -->
   <div id="app" class="app" hidden><div id="views" class="views"></div></div>
 
-  <!-- Footer of the Loops screen. Static so the push script below finds its elements. -->
-  <div id="loops-footer" class="loops-footer-inner" hidden>
-    <p class="footer-label">Notifications</p>
-    <p id="hint"></p>
-    <button id="enable" type="button" class="btn small">Turn on notifications</button>
-    <div id="status" role="status" aria-live="polite"></div>
-    <div id="ai-keys" class="ai-keys"></div>
-    <p class="who"><span id="who"></span></p>
-    <button id="log-out" type="button" class="link">Log out</button>
+  <!-- Settings content. Opened in a sheet from Loops; lives here when closed.
+       Static so the push script below finds its elements. -->
+  <div id="settings-home" hidden>
+    <div id="settings-block" class="settings">
+      <section class="settings-part">
+        <h3>Notifications</h3>
+        <p id="hint"></p>
+        <button id="enable" type="button" class="btn small">Turn on notifications</button>
+        <div id="status" role="status" aria-live="polite"></div>
+      </section>
+      <section id="ai-keys" class="settings-part ai-keys"></section>
+      <section class="settings-part">
+        <h3>Account</h3>
+        <p id="who"></p>
+        <button id="log-out" type="button" class="btn secondary small">Log out</button>
+      </section>
+    </div>
   </div>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
     const button = document.getElementById('enable');

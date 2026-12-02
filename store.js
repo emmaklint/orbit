@@ -5,7 +5,7 @@
 // - A copy lives in this device's localStorage so screens open instantly.
 // - Changes show immediately and are saved in the background. If a save
 //   fails, the change is undone and onError is called.
-// - Never logs loop or task content.
+// - Never logs loop, task or anchor content. Events are only a type name.
 
 export const DISTANCES = ['now', 'soon', 'resting'];
 export const COLORS = {
@@ -16,17 +16,37 @@ export const COLORS = {
   pink: '#FF8FB8',
 };
 
+// Dates are plain local days, "YYYY-MM-DD".
+export function dayKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+export function parseDay(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+export function addDays(key, n) {
+  const d = parseDay(key);
+  d.setDate(d.getDate() + n);
+  return dayKey(d);
+}
+export const today = () => dayKey(new Date());
+
 const SEED = [
   { name: 'Building Meja', distance: 'now', color: 'coral', tasks: ['Reply to everyone who signed up', 'Pick testers'] },
   { name: 'Keeping the house going', distance: 'now', color: 'orange', tasks: ['Book the plumber', 'Measure the hallway wall'] },
-  { name: 'Bathroom renovation', distance: 'soon', color: 'pink', tasks: [] },
-  { name: 'That duck essay idea', distance: 'soon', color: 'blue', tasks: [] },
+  { name: 'Bathroom renovation', distance: 'soon', color: 'pink', tasks: ['Choose tiles'] },
+  { name: 'That duck essay idea', distance: 'soon', color: 'blue', tasks: ['Write the first paragraph'] },
   { name: 'Getting back to running', distance: 'resting', color: 'lime', tasks: [] },
 ];
 
+const TASK_FIELDS = 'id, loop_id, title, done_at, planned_for, deadline, created_at';
+
 export function createStore(supabase, userId) {
   const cacheKey = 'orbit.cache.' + userId;
-  let state = readCache() || { loops: [], tasks: [] };
+  let state = { loops: [], tasks: [], anchors: [], ...(readCache() || {}) };
   const listeners = new Set();
   let onError = () => {};
 
@@ -57,8 +77,26 @@ export function createStore(supabase, userId) {
     }
   }
 
+  // Anonymous event: a type name only, never content. Failures are ignored.
+  function log(type) {
+    supabase.from('events').insert({ event_type: type }).then(() => {}, () => {});
+  }
+
+  // Change some fields on one task, remembering the old values for revert.
+  function patchTask(id, fields) {
+    const task = state.tasks.find((t) => t.id === id);
+    if (!task) return;
+    const before = Object.fromEntries(Object.keys(fields).map((k) => [k, task[k] ?? null]));
+    if (Object.keys(fields).every((k) => before[k] === fields[k])) return;
+    return mutate(
+      () => Object.assign(task, fields),
+      () => Object.assign(task, before),
+      () => supabase.from('tasks').update(fields).eq('id', id)
+    );
+  }
+
   const byCreated = (a, b) => a.created_at.localeCompare(b.created_at);
-  const now = () => new Date().toISOString();
+  const nowIso = () => new Date().toISOString();
 
   async function seed() {
     const stamp = Date.now();
@@ -69,7 +107,7 @@ export function createStore(supabase, userId) {
       const loop = { id: crypto.randomUUID(), name: s.name, distance: s.distance, color: s.color, created_at: new Date(stamp + i).toISOString() };
       loops.push(loop);
       s.tasks.forEach((title, j) => {
-        tasks.push({ id: crypto.randomUUID(), loop_id: loop.id, title, done_at: null, created_at: new Date(stamp + i * 10 + j).toISOString() });
+        tasks.push({ id: crypto.randomUUID(), loop_id: loop.id, title, done_at: null, planned_for: null, deadline: null, created_at: new Date(stamp + i * 10 + j).toISOString() });
       });
     });
     const a = await supabase.from('loops').insert(loops);
@@ -78,7 +116,7 @@ export function createStore(supabase, userId) {
       const b = await supabase.from('tasks').insert(tasks);
       if (b.error) return onError(b.error, 'save');
     }
-    state = { loops, tasks };
+    state = { loops, tasks, anchors: [] };
     commit();
   }
 
@@ -90,16 +128,18 @@ export function createStore(supabase, userId) {
     setErrorHandler(fn) {
       onError = fn;
     },
+    log,
 
     // Fetch everything from the server and replace the local copy.
     async refresh() {
-      const [loops, tasks] = await Promise.all([
+      const [loops, tasks, anchors] = await Promise.all([
         supabase.from('loops').select('id, name, distance, color, created_at').order('created_at'),
-        supabase.from('tasks').select('id, loop_id, title, done_at, created_at').order('created_at'),
+        supabase.from('tasks').select(TASK_FIELDS).order('created_at'),
+        supabase.from('anchors').select('id, title, day, at, created_at').order('at'),
       ]);
-      if (loops.error || tasks.error) return onError(loops.error || tasks.error, 'load');
+      if (loops.error || tasks.error || anchors.error) return onError(loops.error || tasks.error || anchors.error, 'load');
       if (loops.data.length === 0) return seed();
-      state = { loops: loops.data, tasks: tasks.data };
+      state = { loops: loops.data, tasks: tasks.data, anchors: anchors.data };
       commit();
     },
 
@@ -118,76 +158,116 @@ export function createStore(supabase, userId) {
     task(id) {
       return state.tasks.find((t) => t.id === id);
     },
-    // Open tasks first (oldest first), then done tasks (in the order they were done).
-    tasks(loopId) {
-      const list = state.tasks.filter((t) => t.loop_id === loopId);
-      const open = list.filter((t) => !t.done_at).sort(byCreated);
-      const done = list.filter((t) => t.done_at).sort((a, b) => a.done_at.localeCompare(b.done_at));
-      return [...open, ...done];
+    // Open tasks in a loop, oldest first.
+    openTasks(loopId) {
+      return state.tasks.filter((t) => t.loop_id === loopId && !t.done_at).sort(byCreated);
     },
-    // Captured items not yet given a loop, newest first (open and done).
+    // Tasks picked for a day (open and done), in the order they were added.
+    plannedFor(day) {
+      return state.tasks.filter((t) => t.planned_for === day && t.loop_id !== null).sort(byCreated);
+    },
+    // Captured items not yet given a loop, newest first.
     inbox() {
       return state.tasks
-        .filter((t) => t.loop_id === null)
+        .filter((t) => t.loop_id === null && !t.done_at)
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
-    },
-    inboxCount() {
-      return state.tasks.filter((t) => t.loop_id === null && !t.done_at).length;
     },
     openCount(loopId) {
       return state.tasks.filter((t) => t.loop_id === loopId && !t.done_at).length;
     },
-    // Where quick add on Today puts new tasks, for now.
-    firstNowLoop() {
-      return this.loops('now')[0] || null;
+    anchors(day) {
+      return state.anchors.filter((a) => a.day === day).sort((a, b) => a.at.localeCompare(b.at));
     },
 
     // ---- writes ----
-    addTask(loopId, title) {
-      const task = { id: crypto.randomUUID(), loop_id: loopId, title, done_at: null, created_at: now() };
-      return mutate(
+    // Capture: always into the inbox (no loop, no day). Returns the new id.
+    capture(title) {
+      const task = { id: crypto.randomUUID(), loop_id: null, title, done_at: null, planned_for: null, deadline: null, created_at: nowIso() };
+      mutate(
         () => state.tasks.push(task),
         () => (state.tasks = state.tasks.filter((t) => t.id !== task.id)),
         () => supabase.from('tasks').insert(task)
       );
+      log('captured');
+      return task.id;
     },
 
-    capture(title) {
-      return this.addTask(null, title);
-    },
-
-    moveTask(id, loopId) {
-      const task = state.tasks.find((t) => t.id === id);
-      if (!task || task.loop_id === loopId) return;
-      const before = task.loop_id;
-      return mutate(
-        () => (task.loop_id = loopId),
-        () => (task.loop_id = before),
-        () => supabase.from('tasks').update({ loop_id: loopId }).eq('id', id)
-      );
-    },
-
-    toggleTask(id) {
+    // Remove a task completely. Used to undo a capture.
+    removeTask(id) {
       const task = state.tasks.find((t) => t.id === id);
       if (!task) return;
-      const before = task.done_at;
-      const after = before ? null : now();
       return mutate(
-        () => (task.done_at = after),
-        () => (task.done_at = before),
-        () => supabase.from('tasks').update({ done_at: after }).eq('id', id)
+        () => (state.tasks = state.tasks.filter((t) => t.id !== id)),
+        () => state.tasks.push(task),
+        () => supabase.from('tasks').delete().eq('id', id)
       );
+    },
+
+    moveToLoop(id, loopId) {
+      const r = patchTask(id, { loop_id: loopId });
+      if (r) log('inbox_sorted');
+      return r;
+    },
+
+    setDone(id, done) {
+      const task = state.tasks.find((t) => t.id === id);
+      if (!task || !!task.done_at === done) return;
+      if (done) log('task_done');
+      return patchTask(id, { done_at: done ? nowIso() : null });
+    },
+
+    // Pick a task for a day, or take it off (day = null). Only the planned date
+    // changes; the deadline never does.
+    plan(id, day) {
+      const task = state.tasks.find((t) => t.id === id);
+      if (!task || task.planned_for === day) return;
+      log(day === null ? 'task_unpicked' : task.planned_for ? 'task_moved_day' : 'task_picked');
+      return patchTask(id, { planned_for: day });
     },
 
     setDistance(loopId, distance) {
       const loop = state.loops.find((l) => l.id === loopId);
       if (!loop || !DISTANCES.includes(distance) || loop.distance === distance) return;
       const before = loop.distance;
+      log('loop_distance_changed');
       return mutate(
         () => (loop.distance = distance),
         () => (loop.distance = before),
         () => supabase.from('loops').update({ distance }).eq('id', loopId)
       );
+    },
+
+    addAnchor(day, at, title) {
+      const anchor = { id: crypto.randomUUID(), title, day, at, created_at: nowIso() };
+      log('anchor_added');
+      mutate(
+        () => state.anchors.push(anchor),
+        () => (state.anchors = state.anchors.filter((a) => a.id !== anchor.id)),
+        () => supabase.from('anchors').insert(anchor)
+      );
+      return anchor.id;
+    },
+
+    removeAnchor(id) {
+      const anchor = state.anchors.find((a) => a.id === id);
+      if (!anchor) return;
+      return mutate(
+        () => (state.anchors = state.anchors.filter((a) => a.id !== id)),
+        () => state.anchors.push(anchor),
+        () => supabase.from('anchors').delete().eq('id', id)
+      );
+    },
+
+    // Put a removed anchor back (undo).
+    restoreAnchor(anchor) {
+      return mutate(
+        () => state.anchors.push(anchor),
+        () => (state.anchors = state.anchors.filter((a) => a.id !== anchor.id)),
+        () => supabase.from('anchors').insert(anchor)
+      );
+    },
+    anchor(id) {
+      return state.anchors.find((a) => a.id === id);
     },
   };
 }

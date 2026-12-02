@@ -1,9 +1,10 @@
-// Orbit app startup: login (email + 6-digit code), then Capture, Loops and Today.
+// Orbit app startup: login (email + 6-digit code), then Today and Loops.
 // Deliberately no console logging of emails, codes, loop or task content.
 
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { createStore } from './store.js';
-import { captureView, loopsView, todayView, tabBar } from './screens.js';
+import { todayView, loopsView, bottomBar, captureSheet, settingsSheet } from './screens.js';
+import { setBackground, toast } from './ui.js';
 import { aiKeysSection } from './ai-keys.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,22 +25,6 @@ vv?.addEventListener('resize', trackKeyboard);
 vv?.addEventListener('scroll', trackKeyboard);
 // iOS can pan the page while the keyboard is up; put it back afterwards.
 document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 50));
-
-// ---------------------------------------------------------------------------
-// Toast for save errors
-// ---------------------------------------------------------------------------
-let toastTimer;
-function toast(text) {
-  const el = $('toast');
-  el.textContent = text;
-  el.hidden = false;
-  requestAnimationFrame(() => el.classList.add('show'));
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.remove('show');
-    setTimeout(() => (el.hidden = true), 250);
-  }, 3000);
-}
 
 // ---------------------------------------------------------------------------
 // Start
@@ -143,8 +128,9 @@ function startApp(session) {
   const store = createStore(supabase, session.user.id);
   store.setErrorHandler((err, kind) => toast(kind === 'load' ? 'Couldn’t sync. Showing this device’s copy.' : 'Couldn’t save. Check your connection.'));
 
-  const footer = $('loops-footer');
-  footer.hidden = false;
+  // Settings content lives in a static block (the push script needs its elements).
+  const settings = $('settings-block');
+  const settingsHome = $('settings-home');
   aiKeysSection(supabase, $('ai-keys'));
   $('who').textContent = session.user.email || '';
   $('log-out').addEventListener('click', async () => {
@@ -153,36 +139,33 @@ function startApp(session) {
     location.reload();
   });
 
-  const views = {};
-  const renderAll = () => {
-    Object.values(views).forEach((v) => v.render());
-    tabs.setBadge('capture', store.inboxCount());
+  const views = {
+    today: todayView({ store }),
+    loops: loopsView({ store, onSettings: () => settingsSheet(settings, settingsHome) }),
   };
-  views.capture = captureView({ store, rerender: renderAll });
-  views.loops = loopsView({ store, rerender: renderAll, footer });
-  views.today = todayView({ store, rerender: renderAll });
+  const renderAll = () => Object.values(views).forEach((v) => v.render());
 
   let current = null;
   function show(name) {
     if (current === name) {
-      // Tapping the current tab again scrolls it to the top, like iOS.
-      views[name].el.querySelector('.scroller').scrollTo({ top: 0, behavior: 'smooth' });
+      // Tapping the current tab again resets it.
+      views[name].reset();
       return;
     }
-    document.activeElement?.blur?.();
     current = name;
     for (const v of Object.values(views)) {
       const on = v.name === name;
       v.el.classList.toggle('active', on);
       v.el.inert = !on;
     }
-    tabs.select(name);
+    bar.select(name);
   }
 
-  const tabs = tabBar({ onSelect: show });
+  const bar = bottomBar({ onSelect: show, onCapture: () => captureSheet(store) });
   const viewsEl = $('views');
   Object.values(views).forEach((v) => viewsEl.append(v.el));
-  $('app').append(tabs.el);
+  $('app').append(bar.el);
+  setBackground([viewsEl, bar.el]);
 
   store.subscribe(renderAll);
   renderAll();
